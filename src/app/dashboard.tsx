@@ -1,26 +1,39 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 
 import { BottomTabInset, Colors, MaxContentWidth, WebTabInset } from '@/constants/theme';
-import { loadEntries, MUSCLE_GROUPS, type MuscleId, type WorkoutEntry } from '@/data/gym-storage';
+import { loadEntries, MUSCLE_GROUPS, type ActiveMuscleId, type WorkoutEntry } from '@/data/gym-storage';
 
-const muscleIcons: Record<MuscleId, number> = {
+const muscleIcons: Record<ActiveMuscleId, number> = {
   arm: require('@/assets/icon/muscles/bicep.png'),
   shoulder: require('@/assets/icon/muscles/shoulder.png'),
-  chest: require('@/assets/icon/muscles/front.png'),
+  chest: require('@/assets/icon/muscles/chest.png'),
   back: require('@/assets/icon/muscles/back.png'),
-  leg: require('@/assets/icon/muscles/gym.png'),
-  triceps: require('@/assets/icon/muscles/bicep.png'),
-  other: require('@/assets/icon/muscles/app.png'),
+  leg: require('@/assets/icon/muscles/leg.png'),
 };
 
 export default function DashboardScreen() {
   const [entries, setEntries] = useState<WorkoutEntry[]>([]);
+  const [loadError, setLoadError] = useState(false);
 
-  useEffect(() => {
-    loadEntries().then(setEntries);
-  }, []);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    loadEntries()
+      .then((loadedEntries) => {
+        if (active) {
+          setEntries(loadedEntries);
+          setLoadError(false);
+        }
+      })
+      .catch(() => {
+        if (active) setLoadError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []));
 
   const totals = MUSCLE_GROUPS.map((muscle) => ({
     ...muscle,
@@ -34,6 +47,7 @@ export default function DashboardScreen() {
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text style={styles.eyebrow}>ALL-TIME OVERVIEW</Text>
         <Text style={styles.title}>Dashboard</Text>
+        {loadError && <Text style={styles.error}>Could not load workout entries. Showing previously loaded data.</Text>}
 
         <View style={styles.metrics}>
           <View style={[styles.metric, styles.totalMetric]}>
@@ -70,6 +84,7 @@ const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: MaxContentWidth, alignSelf: 'center', padding: 20, paddingBottom: BottomTabInset + WebTabInset + 24 },
   eyebrow: { color: Colors.light.accent, fontSize: 11, fontWeight: '800' },
   title: { color: Colors.light.ink, fontSize: 32, fontWeight: '800', marginTop: 4, marginBottom: 22 },
+  error: { color: '#B3261E', fontSize: 13, marginTop: -14, marginBottom: 16 },
   metrics: { flexDirection: 'row', gap: 8, marginBottom: 28 },
   metric: { flex: 1, minHeight: 92, justifyContent: 'center', paddingHorizontal: 12, backgroundColor: '#F0F1EC', borderRadius: 8 },
   totalMetric: { backgroundColor: Colors.light.ink },

@@ -1,17 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 
 import { Colors, BottomTabInset, MaxContentWidth, WebTabInset } from '@/constants/theme';
+import { exportWorkoutBackup, pickWorkoutBackup } from '@/data/backup-files';
+import { createWorkoutBackup, parseWorkoutBackup, planWorkoutImport } from '@/data/gym-backup-format';
 import {
   deleteEntry,
   deleteEntriesForDate,
+  HISTORICAL_MUSCLE_GROUPS,
   loadEntries,
+  mergeWorkoutEntries,
   MUSCLE_GROUPS,
   totalForDate,
   totalsForDate,
   updateEntryMuscle,
-  type MuscleId,
+  type ActiveMuscleId,
   type WorkoutEntry,
 } from '@/data/gym-storage';
 
@@ -22,14 +27,94 @@ export default function HistoryScreen() {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [pendingDeleteDate, setPendingDeleteDate] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [backupMessage, setBackupMessage] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [importReview, setImportReview] = useState<{
+    entries: WorkoutEntry[];
+    fileName: string;
+    addedCount: number;
+    alreadyPresentCount: number;
+  } | null>(null);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    let active = true;
     loadEntries()
-      .then(setEntries)
-      .catch(() => setError('Could not load history. Please try again.'));
-  }, []);
+      .then((loadedEntries) => {
+        if (active) {
+          setEntries(loadedEntries);
+          setError(null);
+        }
+      })
+      .catch(() => {
+        if (active) setError('Could not load history. Showing previously loaded data.');
+      });
+    return () => {
+      active = false;
+    };
+  }, []));
 
-  async function changeMuscle(entryId: string, muscleId: MuscleId) {
+  async function exportBackup() {
+    setBackupBusy(true);
+    setBackupMessage(null);
+    setError(null);
+    try {
+      const currentEntries = await loadEntries();
+      setEntries(currentEntries);
+      const backup = createWorkoutBackup(currentEntries);
+      await exportWorkoutBackup(JSON.stringify(backup, null, 2));
+      setBackupMessage(`Exported ${currentEntries.length} entries.`);
+    } catch (backupError) {
+      setError(backupError instanceof Error ? backupError.message : 'Could not export backup.');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function selectBackup() {
+    setBackupBusy(true);
+    setBackupMessage(null);
+    setError(null);
+    setImportReview(null);
+    try {
+      const selectedFile = await pickWorkoutBackup();
+      if (!selectedFile) return;
+
+      const importedEntries = parseWorkoutBackup(selectedFile.contents);
+      const currentEntries = await loadEntries();
+      const plan = planWorkoutImport(currentEntries, importedEntries);
+      setEntries(currentEntries);
+      setImportReview({
+        entries: importedEntries,
+        fileName: selectedFile.name,
+        addedCount: plan.entriesToAdd.length,
+        alreadyPresentCount: plan.alreadyPresentCount,
+      });
+    } catch (backupError) {
+      setError(backupError instanceof Error ? backupError.message : 'Could not import backup.');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function confirmImport() {
+    if (!importReview || backupBusy) return;
+    setBackupBusy(true);
+    setBackupMessage(null);
+    setError(null);
+    try {
+      const result = await mergeWorkoutEntries(importReview.entries);
+      setEntries(result.entries);
+      setBackupMessage(`Imported ${result.addedCount} entries; ${result.alreadyPresentCount} already existed.`);
+      setImportReview(null);
+    } catch (backupError) {
+      setError(backupError instanceof Error ? backupError.message : 'Could not import backup.');
+      setImportReview(null);
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function changeMuscle(entryId: string, muscleId: ActiveMuscleId) {
     setError(null);
     try {
       const updatedEntry = await updateEntryMuscle(entryId, muscleId);
@@ -79,6 +164,46 @@ export default function HistoryScreen() {
           Entries save when you choose a muscle. Multiple workouts on one day stay grouped together.
         </Text>
         {error && <Text style={styles.error}>{error}</Text>}
+        <View style={styles.backupActions}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={backupBusy}
+            onPress={() => void exportBackup()}
+            style={({ pressed }) => [styles.backupButton, backupBusy && styles.disabled, pressed && styles.pressed]}>
+            <Text style={styles.backupButtonText}>{backupBusy ? 'Working…' : 'Export backup'}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            disabled={backupBusy}
+            onPress={() => void selectBackup()}
+            style={({ pressed }) => [styles.backupButton, backupBusy && styles.disabled, pressed && styles.pressed]}>
+            <Text style={styles.backupButtonText}>Import backup</Text>
+          </Pressable>
+        </View>
+        {backupMessage && <Text style={styles.backupMessage}>{backupMessage}</Text>}
+        {importReview && (
+          <View style={styles.importReview}>
+            <Text style={styles.importPrompt}>
+              {importReview.fileName}: add {importReview.addedCount} entries; skip {importReview.alreadyPresentCount} already imported?
+            </Text>
+            <View style={styles.entryActions}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={backupBusy || importReview.addedCount === 0}
+                onPress={() => void confirmImport()}
+                style={[styles.backupButton, (backupBusy || importReview.addedCount === 0) && styles.disabled]}>
+                <Text style={styles.backupButtonText}>Confirm import</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={backupBusy}
+                onPress={() => setImportReview(null)}
+                style={styles.backupButton}>
+                <Text style={styles.backupButtonText}>Cancel</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
 
         {dates.length === 0 ? (
           <View style={styles.emptyState}>
@@ -146,7 +271,7 @@ export default function HistoryScreen() {
                         <View style={styles.entryRow}>
                           <Text style={styles.entryReps}>{entry.reps}</Text>
                           <Text style={styles.entryArrow}>→</Text>
-                          <Text style={styles.entryMuscle}>{MUSCLE_GROUPS.find((muscle) => muscle.id === entry.muscleId)?.name}</Text>
+                          <Text style={styles.entryMuscle}>{HISTORICAL_MUSCLE_GROUPS.find((muscle) => muscle.id === entry.muscleId)?.name}</Text>
                           <Text style={styles.entryTime}>{formatTime(entry.createdAt)}</Text>
                         </View>
                         <View style={styles.entryActions}>
@@ -232,6 +357,13 @@ const styles = StyleSheet.create({
   title: { color: Colors.light.ink, fontSize: 42, fontWeight: '800', marginTop: 5 },
   subtitle: { color: Colors.light.muted, fontSize: 14, marginTop: 7, marginBottom: 26 },
   error: { color: '#B3261E', fontSize: 13, marginTop: -14, marginBottom: 16 },
+  backupActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  backupButton: { backgroundColor: Colors.light.ink, borderRadius: 8, paddingVertical: 10, paddingHorizontal: 12 },
+  backupButtonText: { color: Colors.light.white, fontSize: 12, fontWeight: '700' },
+  backupMessage: { color: Colors.light.accent, fontSize: 13, marginBottom: 14 },
+  importReview: { backgroundColor: '#E4F0E5', borderRadius: 12, padding: 14, marginBottom: 16 },
+  importPrompt: { color: Colors.light.ink, fontSize: 13, lineHeight: 19, marginBottom: 10 },
+  disabled: { opacity: 0.5 },
   emptyState: { backgroundColor: '#E4F0E5', borderRadius: 22, alignItems: 'center', padding: 34, marginTop: 12 },
   emptyIcon: { color: Colors.light.accent, fontSize: 42 },
   emptyTitle: { color: Colors.light.ink, fontSize: 20, fontWeight: '800', marginTop: 12 },

@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 
 import { Colors, MaxContentWidth, WebTabInset } from '@/constants/theme';
 import {
@@ -11,7 +12,7 @@ import {
   MUSCLE_GROUPS,
   totalForDate,
   totalsForDate,
-  type MuscleId,
+  type ActiveMuscleId,
   type WorkoutEntry,
 } from '@/data/gym-storage';
 
@@ -21,15 +22,13 @@ const keypadRows = [
   ['7', '8', '9'],
   ['✓', '0', '⌫'],
 ];
-const primaryMuscles: MuscleId[] = ['arm', 'chest', 'leg', 'back', 'shoulder'];
-const muscleIcons: Record<MuscleId, number> = {
+const primaryMuscles: ActiveMuscleId[] = ['arm', 'chest', 'leg', 'back', 'shoulder'];
+const muscleIcons: Record<ActiveMuscleId, number> = {
   arm: require('@/assets/icon/muscles/bicep.png'),
   shoulder: require('@/assets/icon/muscles/shoulder.png'),
-  chest: require('@/assets/icon/muscles/front.png'),
+  chest: require('@/assets/icon/muscles/chest.png'),
   back: require('@/assets/icon/muscles/back.png'),
-  leg: require('@/assets/icon/muscles/gym.png'),
-  triceps: require('@/assets/icon/muscles/bicep.png'),
-  other: require('@/assets/icon/muscles/app.png'),
+  leg: require('@/assets/icon/muscles/leg.png'),
 };
 
 export default function HomeScreen() {
@@ -45,11 +44,22 @@ export default function HomeScreen() {
   const actionHeight = Math.min(360, Math.max(240, windowHeight * 0.4));
   const summaryHeight = Math.min(220, Math.max(164, windowHeight * 0.3));
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    let active = true;
     loadEntries()
-      .then(setEntries)
-      .catch(() => setActionError('Could not load workout entries.'));
-  }, []);
+      .then((loadedEntries) => {
+        if (active) {
+          setEntries(loadedEntries);
+          setActionError(null);
+        }
+      })
+      .catch(() => {
+        if (active) setActionError('Could not load workout entries.');
+      });
+    return () => {
+      active = false;
+    };
+  }, []));
 
   function pressKey(key: string) {
     if (key === '✓') return setConfirmed(true);
@@ -86,7 +96,7 @@ export default function HomeScreen() {
     }
   }
 
-  async function assign(muscleId: MuscleId) {
+  async function assign(muscleId: ActiveMuscleId) {
     const reps = Number(input);
     if (!Number.isInteger(reps) || reps < 1 || reps > 999) return;
     setActionError(null);
